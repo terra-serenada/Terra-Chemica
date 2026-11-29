@@ -5,7 +5,7 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <meta content="Terra Chemica: simulasi geokimia, metabolisme lokal, dan dinamika biosfer emergen pada lima mikrohabitat." name="description"/>
-<title>Terra Chemica — LUCA Living Simulation v1.3.9 · Provenance-Aware HGT · Domain Diagnostics · ACRFL · Katalog 1.2</title>
+<title>Terra Chemica — LUCA Living Simulation v1.3.9.2 · Vent–Mixing Transport Correction · Provenance-Aware HGT · Domain Diagnostics · ACRFL · Katalog 1.2</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1118;--panel:#121e29;--panel2:#172633;--line:#2b4050;--text:#e9f0f4;--muted:#9bb0bd;--cyan:#83d2dc;--gold:#e5bd72;--green:#9bd0a8;--red:#e6a0a0;--ink:#061017}
 *{box-sizing:border-box}
@@ -214,7 +214,7 @@ body.abiotic-world-mode .organism-design-slot .tag { color:var(--muted, #64748b)
 <div class="wrap">
 <header class="hero">
 <div>
-<div class="eyebrow">Terra Chemica • LUCA Living Simulation v1.3.9 · Provenance-Aware HGT + Domain Diagnostics + Independent Stem Identification + Internal Molecular Evolution + Sustainable Microhabitat Economy + ACRFL · Katalog Edisi 1.2</div>
+<div class="eyebrow">Terra Chemica • LUCA Living Simulation v1.3.9.2 · Vent–Mixing Transport Correction + Provenance-Aware HGT + Domain Diagnostics + Independent Stem Identification + Internal Molecular Evolution + Sustainable Microhabitat Economy + ACRFL · Katalog Edisi 1.2</div>
 <h1>Terra Chemica: Biosfer LUCA</h1>
 <p class="lead">Simulasi kehidupan awal berbasis rekonstruksi katalog LUCA: 100 sel pendiri dalam satu populasi leluhur bersama, ditempatkan di vent hidrotermal. Sejak G0, enam sistem adaptasi fisiologis menyesuaikan aktivitas terhadap kondisi mikrohabitat dengan biaya energi; kapasitasnya dapat berevolusi melalui perubahan sifat yang diwariskan. Metabolisme H₂/CO₂ melalui Wood–Ljungdahl, reproduksi, seleksi, dan perpindahan antarmikrohabitat berjalan bersama mesin geokimia planet.</p>
 <div class="pills"><span class="pill">Anaerob</span><span class="pill">H₂ + CO₂</span><span class="pill">Wood–Ljungdahl</span><span class="pill">Neraca massa</span><span class="pill">6 reservoir geokimia</span><span class="pill">5 mikrohabitat</span><span class="pill">Ekonomi sumber daya berkelanjutan</span><span class="pill">Seleksi per generasi</span></div>
@@ -3711,7 +3711,9 @@ function updateEnvironmentalFeedback(transport=true){
  const soluble=['acetatePool','organicC','DON','DOP','NH4','PO4','H2S','CH4','CH3OH','glucose','lactate','ethanol','butyrate','DIC','H2','O2','SO4','NO3','NO2','Fe2','Fe3','N2','Ca2'];
  const particulate=['POM_C','POM_PROTEIN_C','POM_POLYSACCHARIDE_C','POM_LIPID_C','POM_N','POM_P','POM_S','S0','FeOxide','FeS','pyriteFe','Fe_bound_P','clayBoundP','carbonateC'];
  const transportLedger={},transportAudit={};
- const solubleRoutes=[['vent','mix',0.0035],['mix','vent',0.001],['mix','ocean_deep',0.006],['ocean_deep','mix',0.0015],['ocean_deep','ocean_photic',0.0015],['ocean_photic','ocean_deep',0.004],['ocean_sediment','ocean_deep',0.0015],['ocean_deep','ocean_sediment',0.00075]];
+  // Dissolved-solute passive exchange fractions per generation; applied per solute inventory.
+ // Vent↔mix rates are reduced 10×; particulate transport remains governed by particleRoutes.
+ const solubleRoutes=[['vent','mix',0.00035],['mix','vent',0.0001],['mix','ocean_deep',0.006],['ocean_deep','mix',0.0015],['ocean_deep','ocean_photic',0.0015],['ocean_photic','ocean_deep',0.004],['ocean_sediment','ocean_deep',0.0015],['ocean_deep','ocean_sediment',0.00075]];
  const particleRoutes=[['vent','mix',0.0025],['mix','ocean_deep',0.010],['ocean_photic','ocean_sediment',0.012],['ocean_deep','ocean_sediment',0.007],['ocean_sediment','ocean_deep',0.0004]];
  const applyTransportBatch=(fields,routes,kind)=>{
   for(const key of fields){
