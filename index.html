@@ -63,7 +63,7 @@ details.details{background:var(--panel);border:1px solid var(--line);border-radi
 @media(max-width:1000px){.habitat-grid{grid-template-columns:1fr}.planetary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.population-chip{height:520px;min-height:520px}.population-chip.detail-open{height:auto;min-height:520px;overflow:visible}.population-main{flex-basis:96px;min-height:96px}.population-stats{flex-basis:118px;min-height:118px}.population-live-state{flex-basis:140px;min-height:140px}.habitat-card{padding:19px 17px;border-radius:18px}.habitat-card h3{font-size:21px}.habitat-total strong{font-size:33px}.population-chip{padding:15px 13px}.population-main{grid-template-columns:48px minmax(0,1fr) auto;gap:10px}.population-rank{width:48px;height:48px;border-radius:12px;font-size:19px}.population-identity strong{font-size:18px}.population-identity span{font-size:12px}.population-count strong{font-size:26px}.population-count span{font-size:11px}.population-stats{font-size:12px}.population-detail>summary{min-height:50px;font-size:16px}.population-detail-body{padding:14px 13px}.population-property{grid-template-columns:1fr;gap:2px}.habitat-context{font-size:11px}}
 @media(max-width:390px){.population-main{grid-template-columns:42px minmax(0,1fr) auto;gap:8px}.population-rank{width:42px;height:42px;font-size:17px}.population-identity strong{font-size:16px}.population-count strong{font-size:23px}.population-state-grid{grid-template-columns:1fr 1fr}}
-.status-good{color:var(--green)}.status-warn{color:var(--gold)}.footer{border-top:1px solid var(--line);margin-top:30px;padding-top:18px;color:var(--muted);font-size:12px}
+.status-good{color:var(--green)}.status-warn{color:var(--gold)}.save-status{margin:8px 0 0;color:#9fc9bc}.footer{border-top:1px solid var(--line);margin-top:30px;padding-top:18px;color:var(--muted);font-size:12px}
 
 /* LUCA: modul kehidupan yang terhubung ke pool kimia */
 .luca-shell{background:linear-gradient(145deg,#142431,#101a24 68%);border:1px solid #365061;border-radius:14px;padding:18px}
@@ -146,7 +146,12 @@ details.details{background:var(--panel);border:1px solid var(--line);border-radi
       <button class="btn secondary" id="resetWorld" type="button">Reset lingkungan</button>
       <div class="field" style="min-width:150px;max-width:190px"><label for="speedMs">Interval nyata / tick</label><input id="speedMs" max="10000" min="10" step="10" type="number" value="10"><span class="small">milidetik nyata (minimum 10 ms); 1 tick = 1 jam simulasi</span></div>
       <button class="btn secondary" id="applySpeed" type="button">Terapkan kecepatan</button>
+      <button class="btn secondary" id="saveNow" type="button">Simpan sekarang</button>
+      <button class="btn secondary" id="downloadSave" type="button">Unduh backup</button>
+      <button class="btn secondary" id="importSave" type="button">Impor backup</button>
+      <input id="importSaveFile" type="file" accept="application/json,.json" hidden>
     </div>
+    <p class="small save-status" id="saveStatus" role="status" aria-live="polite">Autosave lokal sedang disiapkan…</p>
     <div class="results">
       <div class="result"><strong id="simHour">0</strong><span>Jam simulasi berlalu</span></div>
       <div class="result"><strong id="simTicks">0</strong><span>Jumlah tick</span></div>
@@ -655,6 +660,10 @@ details.details{background:var(--panel);border:1px solid var(--line);border-radi
   const openPopulationDetails = new Set(['vent:L0001']);
   const MIGRATION_ENABLED = true;
   let migrationSequence = 0;
+  const SAVE_SCHEMA_VERSION = 1;
+  const SAVE_STORAGE_KEY = `terra-chemica-save-v${SAVE_SCHEMA_VERSION}`;
+  const AUTOSAVE_INTERVAL_MS = 5000;
+  let lastAutosaveAt = 0;
 
   // Katalog biologis tunggal. Genome populasi hanya berisi nilai dan penanda pewarisan; semua aturan berada di sini.
   const LUCA_CATALOG = Object.freeze({
@@ -2496,14 +2505,140 @@ details.details{background:var(--panel);border:1px solid var(--line);border-radi
     const activity=Object.values(lastProcesses).reduce((a,b)=>a+b,0);
     if(tick===1||tick%5===0)recordEvent('Reaksi geokimia, transport, dan metabolisme biologis diperbarui',activity);
     render();setStatus(`Jam simulasi ke-${fmt(simHours(),0)} selesai (${tick} tick). Aktivitas geokimia + metabolisme: ${fmt(activity,3)} unit · padatan reaktif: ${fmt(totalMinerals,3)} unit · populasi genetik: ${cellPopulations.filter(p=>p.alive&&p.cells>0).length} · kelompok identik dikonsolidasikan: ${fmt(consolidatedGroups,0)}.`,activity>0?'good':'warn');
+    autosaveIfDue();
   }
   function reset(){
     pause();habitats=cloneStart();tick=0;migrationSequence=0;lastProcesses={};cumulative={};lastTransfers=[];lastBoundaryFluxes=[];events=[];
     resetGlobalReservoirRuntime();initialisePopulations();renderEnvironmentInputs();render();setStatus('Waktu, habitat, inventori geokimia, dan populasi LUCA dikembalikan ke baseline. LUCA kembali ke Vent hidrotermal; migrasi aktif maupun dispersi pasif tersedia mengikuti aturan katalog.','good');
+    persistLocalSave({silent:true});
   }
-  function applySpeed(){const v=Number($('speedMs').value);if(Number.isFinite(v))interval=clamp(v,10,10000);if(running)start();else setStatus(`Interval waktu nyata diatur ke ${interval} ms; setiap tick tetap satu jam simulasi.`,'good');}
+  function createSaveSnapshot(){
+    return {
+      format:'terra-chemica-save',
+      schemaVersion:SAVE_SCHEMA_VERSION,
+      appVersion:LUCA_CATALOG.version,
+      savedAt:new Date().toISOString(),
+      state:{
+        tick,migrationSequence,interval,
+        habitats,lastProcesses,cumulative,lastTransfers,lastBoundaryFluxes,events,
+        globalReservoirRuntime,cellPopulations,pendingGeneticPopulations,
+        lucaId:luca?.id||null
+      }
+    };
+  }
+  function setSaveStatus(message,kind='good'){
+    const el=$('saveStatus');
+    if(!el)return;
+    el.textContent=message;
+    el.className='small save-status'+(kind==='warn'?' status-warn':kind==='good'?' status-good':'');
+  }
+  function persistLocalSave({silent=false}={}){
+    try{
+      const snapshot=createSaveSnapshot();
+      const raw=JSON.stringify(snapshot);
+      localStorage.setItem(SAVE_STORAGE_KEY,raw);
+      lastAutosaveAt=Date.now();
+      const stamp=new Date(snapshot.savedAt).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'});
+      setSaveStatus(`Autosave tersimpan di browser · ${stamp} · ${Math.max(1,Math.round(raw.length/1024))} KB`,'good');
+      if(!silent)setStatus('Progres simulasi berhasil disimpan di browser ini.','good');
+      return true;
+    }catch(error){
+      setSaveStatus('Autosave browser gagal. Unduh backup JSON agar progres tetap aman.','warn');
+      if(!silent)setStatus(`Penyimpanan lokal gagal: ${error?.message||'penyimpanan tidak tersedia'}. Unduh backup JSON sebagai alternatif.`,'warn');
+      return false;
+    }
+  }
+  function autosaveIfDue(force=false){
+    if(force||Date.now()-lastAutosaveAt>=AUTOSAVE_INTERVAL_MS)persistLocalSave({silent:true});
+  }
+  function validateSaveSnapshot(payload){
+    if(!payload||payload.format!=='terra-chemica-save'||payload.schemaVersion!==SAVE_SCHEMA_VERSION)throw new Error('Format atau versi file save tidak didukung.');
+    const state=payload.state;
+    if(!state||!Number.isSafeInteger(state.tick)||state.tick<0||!Array.isArray(state.habitats)||!Array.isArray(state.cellPopulations))throw new Error('Struktur state save tidak lengkap.');
+    const expectedHabitatIds=defs.map(h=>String(h.id));
+    const savedHabitatIds=state.habitats.map(h=>String(h?.id||''));
+    if(expectedHabitatIds.length!==savedHabitatIds.length||expectedHabitatIds.some(id=>!savedHabitatIds.includes(id)))throw new Error('Save berasal dari susunan habitat yang berbeda.');
+    for(const habitat of state.habitats){
+      if(!habitat.pools||typeof habitat.pools!=='object'||!habitat.deadCellPool||typeof habitat.deadCellPool!=='object')throw new Error(`Data habitat ${habitat.name||habitat.id} tidak lengkap.`);
+    }
+    const habitatIds=new Set(savedHabitatIds);
+    for(const population of [...state.cellPopulations,...(Array.isArray(state.pendingGeneticPopulations)?state.pendingGeneticPopulations:[])]){
+      if(!population||typeof population.id!=='string'||!habitatIds.has(String(population.habitatId))||!population.genome?.type||!population.genome?.value||!Number.isFinite(Number(population.cells)))throw new Error('Data salah satu populasi atau genotipe tidak valid.');
+    }
+    if(!state.globalReservoirRuntime?.stocks||typeof state.globalReservoirRuntime.stocks!=='object')throw new Error('Inventori reservoir global tidak tersedia dalam save.');
+    return state;
+  }
+  function restoreSaveSnapshot(payload,{silent=false}={}){
+    try{
+      const state=validateSaveSnapshot(payload);
+      pause();
+      habitats=state.habitats;
+      tick=state.tick;
+      migrationSequence=Number.isSafeInteger(state.migrationSequence)?state.migrationSequence:0;
+      interval=clamp(Number(state.interval)||10,10,10000);
+      lastProcesses=state.lastProcesses||{};
+      cumulative=state.cumulative||{};
+      lastTransfers=Array.isArray(state.lastTransfers)?state.lastTransfers:[];
+      lastBoundaryFluxes=Array.isArray(state.lastBoundaryFluxes)?state.lastBoundaryFluxes:[];
+      events=Array.isArray(state.events)?state.events:[];
+      globalReservoirRuntime=state.globalReservoirRuntime;
+      cellPopulations=state.cellPopulations;
+      pendingGeneticPopulations=Array.isArray(state.pendingGeneticPopulations)?state.pendingGeneticPopulations:[];
+      luca=cellPopulations.find(pop=>pop.id===(state.lucaId||'luca-ancestral-001'))||cellPopulations[0]||null;
+      $('speedMs').value=String(interval);
+      renderEnvironmentInputs();
+      render();
+      lastAutosaveAt=Date.now();
+      const stamp=payload.savedAt?new Date(payload.savedAt).toLocaleString('id-ID'):'waktu tidak diketahui';
+      setSaveStatus(`Save dimuat · ${stamp} · ${fmt(tick,0)} tick`,'good');
+      if(!silent)setStatus(`Progres berhasil dipulihkan dari save (${fmt(tick,0)} tick). Simulasi dijeda; tekan Jalankan untuk melanjutkan.`,'good');
+      return true;
+    }catch(error){
+      if(!silent)setStatus(`Save tidak dapat dimuat: ${error?.message||'format tidak valid'}.`,'warn');
+      return false;
+    }
+  }
+  function restoreLocalSaveOnStartup(){
+    try{
+      const raw=localStorage.getItem(SAVE_STORAGE_KEY);
+      if(!raw){setSaveStatus('Autosave lokal aktif setiap 5 detik · belum ada progres tersimpan di browser ini.','');return false;}
+      const restored=restoreSaveSnapshot(JSON.parse(raw),{silent:true});
+      if(!restored)setSaveStatus('Save lokal ditemukan tetapi tidak valid; simulasi dimulai dari baseline.','warn');
+      return restored;
+    }catch(error){
+      setSaveStatus('Save lokal tidak dapat dibaca; simulasi dimulai dari baseline. Unduh backup JSON setelah bermain.','warn');
+      return false;
+    }
+  }
+  function downloadSaveBackup(){
+    const snapshot=createSaveSnapshot();
+    const raw=JSON.stringify(snapshot,null,2);
+    const blob=new Blob([raw],{type:'application/json'});
+    const url=URL.createObjectURL(blob);
+    const anchor=document.createElement('a');
+    const date=new Date().toISOString().replace(/[:.]/g,'-');
+    anchor.href=url;
+    anchor.download=`terra-chemica-save-${date}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    persistLocalSave({silent:true});
+    setSaveStatus(`Backup JSON dibuat · ${Math.max(1,Math.round(raw.length/1024))} KB · ${fmt(tick,0)} tick`,'good');
+  }
+  function importSaveBackup(file){
+    if(!file)return;
+    file.text().then(raw=>{
+      const payload=JSON.parse(raw);
+      if(restoreSaveSnapshot(payload))persistLocalSave({silent:true});
+    }).catch(error=>setStatus(`Impor backup gagal: ${error?.message||'file tidak dapat dibaca'}.`,'warn'));
+  }
+  function applySpeed(){const v=Number($('speedMs').value);if(Number.isFinite(v))interval=clamp(v,10,10000);if(running)start();else setStatus(`Interval waktu nyata diatur ke ${interval} ms; setiap tick tetap satu jam simulasi.`,'good');persistLocalSave({silent:true});}
 
-  habitats=cloneStart();resetGlobalReservoirRuntime();initialisePopulations();renderEnvironmentInputs();render();
+  habitats=cloneStart();resetGlobalReservoirRuntime();initialisePopulations();
+  const restoredLocalSave=restoreLocalSaveOnStartup();
+  renderEnvironmentInputs();render();
+  if(restoredLocalSave)setStatus(`Save otomatis dipulihkan (${fmt(tick,0)} tick). Simulasi dijeda; tekan Jalankan untuk melanjutkan.`,'good');
   // Ukuran kartu tetap saat panel detail dibuka/ditutup, termasuk ketika simulasi sedang dijeda.
   $('habitatCards').addEventListener('toggle',event=>{
     const detail=event.target;
@@ -2511,17 +2646,29 @@ details.details{background:var(--panel);border:1px solid var(--line);border-radi
       detail.closest('.population-chip')?.classList.toggle('detail-open',detail.open);
     }
   },true);
-  $('runToggle').addEventListener('click',toggle);
-  $('stepWorld').addEventListener('click',()=>{pause();step();});
+  $('runToggle').addEventListener('click',()=>{
+    if(running){pause();persistLocalSave({silent:true});}
+    else start();
+  });
+  $('stepWorld').addEventListener('click',()=>{pause();step();persistLocalSave({silent:true});});
   $('resetWorld').addEventListener('click',reset);
+  $('saveNow').addEventListener('click',()=>persistLocalSave());
+  $('downloadSave').addEventListener('click',downloadSaveBackup);
+  $('importSave').addEventListener('click',()=>$('importSaveFile').click());
+  $('importSaveFile').addEventListener('change',event=>{
+    const file=event.target.files?.[0];
+    importSaveBackup(file);
+    event.target.value='';
+  });
   $('applySpeed').addEventListener('click',applySpeed);
-  $('applyEnvironment').addEventListener('click',applyEnvironment);
+  $('applyEnvironment').addEventListener('click',()=>{applyEnvironment();persistLocalSave({silent:true});});
   ['catalogMetabolism','catalogMembrane','catalogBiosynthesis','catalogChemiosmosis','catalogDNAIntegrity','catalogMembraneIntegrity','catalogDomainPreview','catalogEtherPointsPreview','catalogEsterPointsPreview','catalogAdhesionPreview'].forEach(id=>{
     const el=$(id);if(el)el.addEventListener('input',renderLucaCatalogPreview);
   });
   renderLucaCatalogPreview();
   window.TerraChemicaMigrationEnabled=MIGRATION_ENABLED;
-  window.addEventListener('beforeunload',pause);
+  window.addEventListener('beforeunload',()=>{pause();persistLocalSave({silent:true});});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')persistLocalSave({silent:true});});
 })();
 </script>
 </body>
